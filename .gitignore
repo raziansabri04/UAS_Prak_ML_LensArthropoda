@@ -1,0 +1,27 @@
+# Python Virtual Environment
+env/
+venv/
+ENV/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Environment Variables (PENTING: Jangan upload API Key!)
+.env
+
+# Node Modules (Library Frontend)
+node_modules/
+
+# Next.js Build Output & Cache
+.next/
+out/
+build/
+
+# Dataset 
+dataset/
+archive.zip
+
+# OS Files
+.DS_Store
+Thumbs.db

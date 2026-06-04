@@ -1,0 +1,387 @@
+
+
+1. Import Library dan Setup
+
+    import os
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    import warnings
+    import PIL
+    from PIL import Image
+
+    # Fix untuk gambar truncated/rusak
+    PIL.Image.LOAD_TRUNCATED_IMAGES = True
+    warnings.filterwarnings('ignore')
+
+    import tensorflow as tf
+    from tensorflow.keras.preprocessing.image import ImageDataGenerator
+    from tensorflow.keras.applications import MobileNetV2
+    from tensorflow.keras import layers, models, optimizers
+    from tensorflow.keras.callbacks import EarlyStopping
+    from sklearn.metrics import classification_report, confusion_matrix
+
+    # Setup GPU
+    gpus = tf.config.list_physical_devices('GPU')
+    if gpus:
+        tf.config.experimental.set_memory_growth(gpus[0], True)
+        print(f'GPU siap digunakan: {gpus[0]}')
+    else:
+        print('GPU tidak ditemukan, menggunakan CPU')
+
+    GPU siap digunakan: PhysicalDevice(name='/physical_device:GPU:0', device_type='GPU')
+
+2. Penanganan Gambar Rusak
+
+    import os
+    import tensorflow as tf
+    from pathlib import Path
+
+    dataset_path = "../dataset/train"
+
+    def super_clean_dataset(root_path):
+        exts = ['.jpg', '.jpeg', '.png', '.bmp']
+        found = 0
+        removed = 0
+        
+        print("Memulai pembersihan mendalam...")
+        for path in Path(root_path).rglob('*'):
+            if path.is_file():
+                # 1. Cek Ekstensi
+                if path.suffix.lower() not in exts:
+                    print(f"Hapus (bukan gambar): {path}")
+                    path.unlink()
+                    removed += 1
+                    continue
+                
+                # 2. Cek apakah bisa di-decode oleh TensorFlow
+                try:
+                    img_bytes = tf.io.read_file(str(path))
+                    tf.io.decode_image(img_bytes)
+                except Exception:
+                    print(f"Hapus (format ilegal/korup): {path}")
+                    path.unlink()
+                    removed += 1
+        
+        print(f"\nSelesai! Total file dihapus: {removed}")
+
+    super_clean_dataset(dataset_path)
+
+    Memulai pembersihan mendalam...
+
+    Selesai! Total file dihapus: 0
+
+3. Preprocessing & Data Augmentation
+
+    IMG_SIZE = (224, 224)
+    BATCH_SIZE = 128  # Dioptimasi untuk RTX 4060 8GB (dari 32 ke 128)
+
+    dataset_path = "../dataset/train"
+
+    datagen = ImageDataGenerator(
+        rescale=1./255,
+        rotation_range=30,
+        width_shift_range=0.2,
+        height_shift_range=0.2,
+        shear_range=0.2,
+        zoom_range=0.2,
+        horizontal_flip=True,
+        fill_mode='nearest',
+        validation_split=0.2
+    )
+
+    train_generator = datagen.flow_from_directory(
+        dataset_path,
+        target_size=IMG_SIZE,
+        batch_size=BATCH_SIZE,
+        class_mode='categorical',
+        subset='training'
+    )
+
+    val_generator = datagen.flow_from_directory(
+        dataset_path,
+        target_size=IMG_SIZE,
+        batch_size=BATCH_SIZE,
+        class_mode='categorical',
+        subset='validation'
+    )
+
+    class_names = list(train_generator.class_indices.keys())
+    print('Label Serangga:', class_names)
+    print(f'Total kelas: {len(class_names)}')
+
+    Found 72063 images belonging to 118 classes.
+    Found 17949 images belonging to 118 classes.
+    Label Serangga: ['adristyrannus', 'aleurocanthus spiniferus', 'alfalfa plant bug', 'alfalfa seed chalcid', 'alfalfa weevil', 'ampelophaga', 'ant', 'aphids', 'apolygus lucorum', 'armyworm', 'asiatic rice borer', 'bactrocera tsuneonis', 'bee', 'beet fly', 'beetle', 'black cutworm', 'blister beetle', 'bollworm', 'brevipoalpus lewisi McGregor', 'brown plant hopper', 'butterfly', 'catterpillar', 'cerodonta denticornis', 'ceroplastes rubens', 'chayon', 'chlumetia transversa', 'chrysomphalus aonidum', 'cicadella viridis', 'cicadellidae', 'corn borer', 'dacus dorsalis(Hendel)', 'dasineura sp', 'deporaus marginatus Pascoe', 'dragonfly', 'earthworm', 'earwig', 'erythroneura apicalis', 'fall armyworm', 'flax budworm', 'flea beetle', 'fly', 'grain spreader thrips', 'grasshopper', 'grub', 'icerya purchasi Maskell', 'kolorado', 'ladybug', 'large cutworm', 'lawana imitata Melichar', 'leaf beetle', 'legume blister beetle', 'limacodidae', 'locustoidea', 'longlegged spider mite', 'lycorma delicatula', 'lytta polita', 'mango flat beak leafhopper', 'meadow moth', 'miridae', 'mites', 'mole cricket', 'mosquito', 'moth', 'nipaecoccus vastalor', 'odontothrips loti', 'oides decempunctata', 'paddy stem maggot', 'panonchus citri McGregor', 'papilio xuthus', 'parathrene regalis', 'parlatoria zizyphus Lucus', 'peach borer', 'penthaleus major', 'phyllocnistis citrella Stainton', 'phyllocoptes oleiverus ashmead', 'pieris canidia', 'polyphagotars onemus latus', 'potosiabre vitarsis', 'prodenia litura', 'pseudococcus comstocki Kuwana', 'red spider', 'rhytidodera bowrinii white', 'rice Stemfly', 'rice gall midge', 'rice leaf caterpillar', 'rice leaf roller', 'rice leafhopper', 'rice shell pest', 'rice water weevil', 'salurnis marginella Guerr', 'sawfly', 'scirtothrips dorsalis Hood', 'sericaorient alismots chulsky', 'slug', 'small brown plant hopper', 'snail', 'spider', 'stem_borer', 'sternochetus frigidus', 'tarnished plant bug', 'therioaphis maculata Buckton', 'thrips', 'toxoptera aurantii', 'toxoptera citricidus', 'trialeurodes vaporariorum', 'unaspis yanonensis', 'viteus vitifoliae', 'wasp', 'weevil', 'wheat blossom midge', 'wheat phloeothrips', 'wheat sawfly', 'white backed plant hopper', 'white margined moth', 'wire worm', 'xylotrechus', 'yellow cutworm', 'yellow rice borer']
+    Total kelas: 118
+
+4. Membangun Model (Transfer Learning)
+
+    # Reset session untuk menghindari konflik
+    tf.keras.backend.clear_session()
+
+    base_model = MobileNetV2(input_shape=(224, 224, 3), include_top=False, weights='imagenet')
+    base_model.trainable = False
+
+    model = models.Sequential([
+        base_model,
+        layers.GlobalAveragePooling2D(),
+        layers.Dropout(0.3),
+        layers.Dense(512, activation='relu'), # Ubah 128 ke 512
+        layers.Dense(len(class_names), activation='softmax')
+    ])
+
+    model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
+    model.summary()
+
+    Model: "sequential"
+    _________________________________________________________________
+     Layer (type)                Output Shape              Param #   
+    =================================================================
+     mobilenetv2_1.00_224 (Funct  (None, 7, 7, 1280)       2257984   
+     ional)                                                          
+                                                                     
+     global_average_pooling2d (G  (None, 1280)             0         
+     lobalAveragePooling2D)                                          
+                                                                     
+     dropout (Dropout)           (None, 1280)              0         
+                                                                     
+     dense (Dense)               (None, 512)               655872    
+                                                                     
+     dense_1 (Dense)             (None, 118)               60534     
+                                                                     
+    =================================================================
+    Total params: 2,974,390
+    Trainable params: 716,406
+    Non-trainable params: 2,257,984
+    _________________________________________________________________
+
+5. Training dengan Early Stopping
+
+    early_stop = EarlyStopping(
+        monitor='val_loss',        # Memantau kerugian pada data validasi
+        patience=3,                # Tunggu 3 epoch, kalau tidak membaik langsung stop
+        verbose=1,                 # Munculkan tulisan saat stop otomatis
+        restore_best_weights=True  # Ambil model terbaik, bukan model terakhir yang jelek
+    )
+
+    # 2. Jalankan Training dengan penggabungan cara cepat & cara aman
+    history = model.fit(
+        train_generator,
+        steps_per_epoch=200,       # Cara Cepat: Batasi 200 step per putaran
+        epochs=10,                 # Cara Cepat: Batasi maksimal 10 putaran
+        validation_data=val_generator,
+        validation_steps=50,       # Cara Cepat: Ujian pada 50 batch saja
+        callbacks=[early_stop],    # Cara Aman: Pasang pengaman Early Stopping di sini
+        verbose=1
+    )
+
+    Epoch 1/10
+    200/200 [==============================] - 946s 5s/step - loss: 2.7918 - accuracy: 0.3710 - val_loss: 2.5274 - val_accuracy: 0.4131
+    Epoch 2/10
+    200/200 [==============================] - 902s 5s/step - loss: 2.1490 - accuracy: 0.4744 - val_loss: 2.2627 - val_accuracy: 0.4469
+    Epoch 3/10
+    200/200 [==============================] - 780s 4s/step - loss: 2.0003 - accuracy: 0.4983 - val_loss: 2.2150 - val_accuracy: 0.4672
+    Epoch 4/10
+    200/200 [==============================] - 839s 4s/step - loss: 1.9091 - accuracy: 0.5176 - val_loss: 2.1859 - val_accuracy: 0.4781
+    Epoch 5/10
+    200/200 [==============================] - 818s 4s/step - loss: 1.8384 - accuracy: 0.5303 - val_loss: 2.1194 - val_accuracy: 0.4861
+    Epoch 6/10
+    200/200 [==============================] - 839s 4s/step - loss: 1.7963 - accuracy: 0.5389 - val_loss: 2.0551 - val_accuracy: 0.4986
+    Epoch 7/10
+    200/200 [==============================] - 838s 4s/step - loss: 1.7515 - accuracy: 0.5474 - val_loss: 2.0148 - val_accuracy: 0.5017
+    Epoch 8/10
+    200/200 [==============================] - 845s 4s/step - loss: 1.7423 - accuracy: 0.5473 - val_loss: 2.0412 - val_accuracy: 0.5050
+    Epoch 9/10
+    200/200 [==============================] - 844s 4s/step - loss: 1.6858 - accuracy: 0.5614 - val_loss: 1.9499 - val_accuracy: 0.5198
+    Epoch 10/10
+    200/200 [==============================] - 826s 4s/step - loss: 1.6553 - accuracy: 0.5658 - val_loss: 2.0010 - val_accuracy: 0.5170
+
+6. Evaluasi
+
+    plt.figure(figsize=(12, 4))
+    plt.subplot(1, 2, 1)
+    plt.plot(history.history['accuracy'], label='Train Accuracy')
+    plt.plot(history.history['val_accuracy'], label='Val Accuracy')
+    plt.title('Grafik Akurasi')
+    plt.legend()
+
+    plt.subplot(1, 2, 2)
+    plt.plot(history.history['loss'], label='Train Loss')
+    plt.plot(history.history['val_loss'], label='Val Loss')
+    plt.title('Grafik Loss')
+    plt.legend()
+    plt.show()
+
+    Y_pred = model.predict(val_generator)
+    y_pred = np.argmax(Y_pred, axis=1)
+
+    print('Classification Report:')
+    print(classification_report(val_generator.classes, y_pred, target_names=class_names))
+
+    plt.figure(figsize=(20, 16))
+    cm = confusion_matrix(val_generator.classes, y_pred)
+    sns.heatmap(cm, annot=True, fmt='d', xticklabels=class_names, yticklabels=class_names)
+    plt.xlabel('Prediksi')
+    plt.ylabel('Kenyataan')
+    plt.title('Confusion Matrix')
+    plt.tight_layout()
+    plt.show()
+
+[]
+
+    141/141 [==============================] - 445s 3s/step
+    Classification Report:
+                                     precision    recall  f1-score   support
+
+                      adristyrannus       0.00      0.00      0.00        49
+           aleurocanthus spiniferus       0.00      0.00      0.00       110
+                  alfalfa plant bug       0.00      0.00      0.00       104
+               alfalfa seed chalcid       0.00      0.00      0.00        29
+                     alfalfa weevil       0.00      0.00      0.00        83
+                        ampelophaga       0.00      0.00      0.00       122
+                                ant       0.01      0.01      0.01       306
+                             aphids       0.08      0.05      0.06       992
+                   apolygus lucorum       0.02      0.02      0.02        60
+                           armyworm       0.04      0.06      0.05       564
+                 asiatic rice borer       0.01      0.01      0.01       168
+               bactrocera tsuneonis       0.00      0.00      0.00        26
+                                bee       0.03      0.00      0.01       466
+                           beet fly       0.00      0.00      0.00        16
+                             beetle       0.00      0.00      0.00       405
+                      black cutworm       0.01      0.02      0.02       136
+                     blister beetle       0.01      0.01      0.01       303
+                           bollworm       0.00      0.00      0.00         5
+       brevipoalpus lewisi McGregor       0.00      0.00      0.00        12
+                 brown plant hopper       0.00      0.01      0.01       133
+                          butterfly       0.02      0.02      0.02       221
+                       catterpillar       0.00      0.01      0.01       166
+              cerodonta denticornis       0.00      0.00      0.00        21
+                 ceroplastes rubens       0.00      0.00      0.00        41
+                             chayon       0.00      0.00      0.00        84
+               chlumetia transversa       0.00      0.00      0.00        48
+              chrysomphalus aonidum       0.00      0.00      0.00        36
+                  cicadella viridis       0.00      0.00      0.00       204
+                       cicadellidae       0.05      0.05      0.05       918
+                         corn borer       0.01      0.01      0.01       271
+             dacus dorsalis(Hendel)       0.00      0.00      0.00        70
+                       dasineura sp       0.00      0.00      0.00        80
+         deporaus marginatus Pascoe       0.00      0.00      0.00        33
+                          dragonfly       0.02      0.02      0.02       107
+                          earthworm       0.00      0.00      0.00       127
+                             earwig       0.03      0.02      0.03       174
+              erythroneura apicalis       0.00      0.00      0.00        11
+                      fall armyworm       0.02      0.02      0.02       285
+                       flax budworm       0.01      0.01      0.01       170
+                        flea beetle       0.00      0.00      0.00       126
+                                fly       0.01      0.02      0.01       286
+              grain spreader thrips       0.00      0.00      0.00        27
+                        grasshopper       0.05      0.05      0.05      1005
+                               grub       0.00      0.00      0.00       137
+            icerya purchasi Maskell       0.00      0.00      0.00       115
+                           kolorado       0.00      0.00      0.00        16
+                            ladybug       0.01      0.02      0.02       192
+                      large cutworm       0.00      0.00      0.00        78
+            lawana imitata Melichar       0.00      0.00      0.00        92
+                        leaf beetle       0.06      0.08      0.07       907
+              legume blister beetle       0.00      0.00      0.00       225
+                        limacodidae       0.01      0.02      0.02       224
+                        locustoidea       0.01      0.01      0.01       223
+             longlegged spider mite       0.00      0.00      0.00        39
+                 lycorma delicatula       0.06      0.08      0.07       849
+                       lytta polita       0.07      0.02      0.03       104
+         mango flat beak leafhopper       0.00      0.00      0.00        14
+                        meadow moth       0.00      0.00      0.00        43
+                            miridae       0.05      0.07      0.05       812
+                              mites       0.00      0.00      0.00         6
+                       mole cricket       0.03      0.02      0.02       263
+                           mosquito       0.02      0.02      0.02        93
+                               moth       0.02      0.03      0.03       192
+               nipaecoccus vastalor       0.00      0.00      0.00        15
+                  odontothrips loti       0.00      0.00      0.00        28
+                oides decempunctata       0.00      0.00      0.00        45
+                  paddy stem maggot       0.00      0.00      0.00        41
+           panonchus citri McGregor       0.02      0.02      0.02        61
+                     papilio xuthus       0.00      0.00      0.00        71
+                 parathrene regalis       0.00      0.00      0.00        22
+          parlatoria zizyphus Lucus       0.00      0.00      0.00        11
+                        peach borer       0.01      0.01      0.01       110
+                   penthaleus major       0.00      0.00      0.00        37
+    phyllocnistis citrella Stainton       0.00      0.00      0.00        64
+     phyllocoptes oleiverus ashmead       0.00      0.00      0.00        27
+                     pieris canidia       0.00      0.00      0.00        75
+         polyphagotars onemus latus       0.00      0.00      0.00        13
+                potosiabre vitarsis       0.01      0.01      0.01        90
+                    prodenia litura       0.01      0.02      0.02       208
+      pseudococcus comstocki Kuwana       0.00      0.00      0.00        49
+                         red spider       0.00      0.00      0.00        84
+         rhytidodera bowrinii white       0.03      0.03      0.03        88
+                       rice Stemfly       0.00      0.00      0.00        59
+                    rice gall midge       0.00      0.00      0.00        80
+              rice leaf caterpillar       0.00      0.00      0.00        77
+                   rice leaf roller       0.02      0.03      0.02       178
+                    rice leafhopper       0.00      0.00      0.00        64
+                    rice shell pest       0.00      0.00      0.00        65
+                  rice water weevil       0.01      0.01      0.01       136
+          salurnis marginella Guerr       0.00      0.00      0.00        77
+                             sawfly       0.00      0.00      0.00         5
+         scirtothrips dorsalis Hood       0.01      0.01      0.01       129
+      sericaorient alismots chulsky       0.00      0.00      0.00        30
+                               slug       0.01      0.01      0.01       148
+           small brown plant hopper       0.00      0.00      0.00        88
+                              snail       0.02      0.02      0.02       194
+                             spider       0.01      0.01      0.01       200
+                         stem_borer       0.00      0.00      0.00         5
+              sternochetus frigidus       0.01      0.01      0.01        73
+                tarnished plant bug       0.01      0.01      0.01       131
+       therioaphis maculata Buckton       0.00      0.00      0.00        41
+                             thrips       0.02      0.02      0.02       140
+                 toxoptera aurantii       0.00      0.00      0.00        36
+               toxoptera citricidus       0.00      0.00      0.00        30
+          trialeurodes vaporariorum       0.01      0.01      0.01       110
+                 unaspis yanonensis       0.00      0.00      0.00        67
+                  viteus vitifoliae       0.00      0.00      0.00        56
+                               wasp       0.02      0.03      0.02       316
+                             weevil       0.00      0.00      0.00       228
+                wheat blossom midge       0.00      0.00      0.00        77
+                 wheat phloeothrips       0.00      0.00      0.00        46
+                       wheat sawfly       0.00      0.00      0.00        54
+          white backed plant hopper       0.00      0.00      0.00       142
+                white margined moth       0.00      0.00      0.00        23
+                          wire worm       0.03      0.03      0.03       141
+                        xylotrechus       0.01      0.01      0.01       184
+                     yellow cutworm       0.00      0.00      0.00        76
+                  yellow rice borer       0.01      0.01      0.01        80
+
+                           accuracy                           0.03     17949
+                          macro avg       0.01      0.01      0.01     17949
+                       weighted avg       0.03      0.03      0.03     17949
+
+[]
+
+7. Export Model
+
+    model.save('insect_model.h5')
+
+    with open('labels.txt', 'w') as f:
+        for name in class_names:
+            f.write(name + '\n')
+
+    print('Model dan Label berhasil disimpan!')
+
+    Model dan Label berhasil disimpan!
+
+    import tensorflow as tf
+
+    # Load file yang sudah ada di folder (bukan dari memori RAM)
+    # Kita pakai compile=False agar tidak error saat membaca konfigurasi lama
+    try:
+        model_lama = tf.keras.models.load_model('insect_model.h5', compile=False)
+        # Simpan ke format baru
+        model_lama.save('insect_model.keras')
+        print("Berhasil! File 'insect_model.keras' telah dibuat.")
+    except Exception as e:
+        print(f"Gagal memuat file: {e}")
+
+    WARNING:tensorflow:Compiled the loaded model, but the compiled metrics have yet to be built. `model.compile_metrics` will be empty until you train or evaluate the model.
+    Berhasil! File 'insect_model.keras' telah dibuat.
